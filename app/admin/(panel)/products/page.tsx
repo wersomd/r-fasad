@@ -5,9 +5,9 @@ import { DeleteButton } from "@/components/DeleteButton";
 import { formatPrice } from "@/lib/format";
 import { Plus, Pencil, Star } from "@/components/icons";
 
-export default function AdminProductsPage() {
-  const products = getProducts({ sort: "name" });
-  const categories = getCategories();
+export default async function AdminProductsPage() {
+  const products = await getProducts({ sort: "name" });
+  const categories = await getCategories();
   const iconBySlug = new Map(categories.map((c) => [c.slug, c.icon]));
 
   return (

@@ -4,9 +4,9 @@ import { formatPrice, formatDate } from "@/lib/format";
 import { OrderStatusBadge } from "@/components/OrderStatusBadge";
 import { Box, Tag, Cart, ArrowRight } from "@/components/icons";
 
-export default function AdminDashboard() {
-  const stats = getStats();
-  const recent = getOrders().slice(0, 6);
+export default async function AdminDashboard() {
+  const stats = await getStats();
+  const recent = (await getOrders()).slice(0, 6);
 
   return (
     <div className="px-5 py-8 md:px-10">

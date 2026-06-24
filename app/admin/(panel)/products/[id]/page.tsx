@@ -10,9 +10,9 @@ export default async function EditProductPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const product = getProductById(Number(id));
+  const product = await getProductById(Number(id));
   if (!product) notFound();
-  const categories = getCategories();
+  const categories = await getCategories();
 
   return (
     <div className="px-5 py-8 md:px-10">

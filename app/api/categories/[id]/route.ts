@@ -5,13 +5,13 @@ import { isAuthed } from "@/lib/auth";
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!(await isAuthed())) return NextResponse.json({ error: "Неавторизован" }, { status: 401 });
   const { id } = await params;
-  if (!getCategoryById(Number(id))) return NextResponse.json({ error: "Не найдено" }, { status: 404 });
+  if (!(await getCategoryById(Number(id)))) return NextResponse.json({ error: "Не найдено" }, { status: 404 });
 
   const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const name = String(b.name ?? "").trim();
   if (!name) return NextResponse.json({ error: "Укажите название категории" }, { status: 400 });
 
-  updateCategory(Number(id), {
+  await updateCategory(Number(id), {
     name,
     description: String(b.description ?? "").trim(),
     icon: String(b.icon ?? "tool").trim(),
@@ -23,6 +23,6 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!(await isAuthed())) return NextResponse.json({ error: "Неавторизован" }, { status: 401 });
   const { id } = await params;
-  deleteCategory(Number(id));
+  await deleteCategory(Number(id));
   return NextResponse.json({ ok: true });
 }

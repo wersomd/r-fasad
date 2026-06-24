@@ -77,9 +77,11 @@ function LoginForm() {
           {loading ? "Входим…" : "Войти"}
         </button>
 
-        <p className="mt-5 border-t border-stone-800 pt-4 text-center text-xs text-stone-500">
-          Демо-доступ: <span className="font-semibold text-stone-300">admin</span> / <span className="font-semibold text-stone-300">admin123</span>
-        </p>
+        {process.env.NODE_ENV !== "production" && (
+          <p className="mt-5 border-t border-stone-800 pt-4 text-center text-xs text-stone-500">
+            Демо-доступ: <span className="font-semibold text-stone-300">admin</span> / <span className="font-semibold text-stone-300">admin123</span>
+          </p>
+        )}
       </div>
     </form>
   );

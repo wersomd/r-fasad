@@ -11,8 +11,10 @@ export function formatNumber(value: number): string {
 }
 
 export function formatDate(iso: string): string {
-  // stored as "YYYY-MM-DD HH:MM:SS" (UTC, via SQLite datetime('now'))
-  const d = new Date(iso.replace(" ", "T") + "Z");
+  // Postgres timestamptz arrives as ISO ("...T...Z"); the old SQLite format was
+  // "YYYY-MM-DD HH:MM:SS" (UTC). Normalise both to a parseable date.
+  const norm = iso.includes("T") ? iso : iso.replace(" ", "T") + "Z";
+  const d = new Date(norm);
   if (Number.isNaN(d.getTime())) return iso;
   return new Intl.DateTimeFormat("ru-RU", {
     day: "2-digit",

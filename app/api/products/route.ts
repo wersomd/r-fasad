@@ -10,7 +10,7 @@ export async function GET(req: Request) {
     ? sortParam
     : undefined) as "new" | "price-asc" | "price-desc" | "name" | undefined;
 
-  const products = getProducts({
+  const products = await getProducts({
     categorySlug: sp.get("category") ?? undefined,
     search: sp.get("search") ?? undefined,
     featured: sp.get("featured") === "1",
@@ -29,6 +29,6 @@ export async function POST(req: Request) {
   if ("error" in parsed) {
     return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
-  const id = createProduct(parsed.value);
+  const id = await createProduct(parsed.value);
   return NextResponse.json({ id }, { status: 201 });
 }

@@ -1,15 +1,26 @@
 import { NextResponse } from "next/server";
 import { getOrders, createOrder } from "@/lib/db";
 import { isAuthed } from "@/lib/auth";
+import { rateLimit, clientIp, tooMany } from "@/lib/rate-limit";
 
 // Admin: list all orders
 export async function GET() {
   if (!(await isAuthed())) return NextResponse.json({ error: "Неавторизован" }, { status: 401 });
-  return NextResponse.json(getOrders());
+  return NextResponse.json(await getOrders());
 }
 
 // Public: place an order (checkout, no payment)
 export async function POST(req: Request) {
+  // Anti-spam: 12 orders per IP per 10 minutes.
+  const rl = await rateLimit(`order:${clientIp(req)}`, { limit: 12, windowMs: 10 * 60 * 1000 });
+  if (!rl.ok) {
+    const t = tooMany(rl.reset);
+    return NextResponse.json(
+      { error: "Слишком много заказов подряд. Попробуйте позже." },
+      { status: t.status, headers: { "Retry-After": String(t.retryAfter) } },
+    );
+  }
+
   const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
 
   const customer_name = String(b.customer_name ?? "").trim();
@@ -27,7 +38,7 @@ export async function POST(req: Request) {
 
   if (!items.length) return NextResponse.json({ error: "Корзина пуста" }, { status: 400 });
 
-  const { id, total } = createOrder({
+  const { id, total } = await createOrder({
     customer_name,
     phone,
     address: String(b.address ?? "").trim(),

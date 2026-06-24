@@ -1,7 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
-import { mkdirSync } from "node:fs";
-import path from "node:path";
+import postgres from "postgres";
 import type {
   Category,
   Product,
@@ -13,20 +10,55 @@ import type {
 } from "./types";
 
 // ---------------------------------------------------------------------------
-// Connection (cached across Next.js hot reloads via globalThis)
+// Connection — Supabase Postgres via postgres.js.
+// Cached on globalThis so Next.js hot reloads / serverless warm starts reuse it.
+//
+// Use the Supabase connection POOLER (port 6543, transaction mode) for Vercel.
+// `prepare: false` is REQUIRED with the transaction pooler (pgbouncer) because it
+// does not support prepared statements.
 // ---------------------------------------------------------------------------
-const DB_PATH = path.join(process.cwd(), "data", "store.db");
+const g = globalThis as unknown as { __sg_sql?: ReturnType<typeof postgres> };
 
-function openDb(): DatabaseSync {
-  mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  const db = new DatabaseSync(DB_PATH);
-  const schema = readFileSync(path.join(process.cwd(), "lib", "schema.sql"), "utf8");
-  db.exec(schema);
-  return db;
+function createClient(): ReturnType<typeof postgres> {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error(
+      "DATABASE_URL is not set. Add it to .env.local (local) and Vercel env (prod).",
+    );
+  }
+
+  const base = { prepare: false, idle_timeout: 20, max: 10 } as const;
+
+  // Parse the URL by hand so a password with unescaped special characters
+  // (@ $ ! …) — common when pasting a Supabase password straight into the URI —
+  // still works without manual percent-encoding. The host comes after the LAST
+  // "@", the user/password split on the FIRST ":".
+  const m = url.match(/^postgres(?:ql)?:\/\/([^@]*?):(.*)@([^/?]+)(?:\/([^?]*))?/i);
+  if (!m) {
+    return postgres(url, base);
+  }
+
+  const user = m[1];
+  const password = m[2]; // literal password, may contain @ $ ! etc.
+  const hostPort = m[3];
+  const database = m[4] || "postgres";
+  const lastColon = hostPort.lastIndexOf(":");
+  const host = lastColon > -1 ? hostPort.slice(0, lastColon) : hostPort;
+  const port = lastColon > -1 ? Number(hostPort.slice(lastColon + 1)) : 5432;
+  const isLocal = /^(localhost|127\.|0\.0\.0\.0|\[?::1)/.test(host);
+
+  return postgres({
+    host,
+    port,
+    user,
+    password,
+    database,
+    ssl: isLocal ? false : "require", // Supabase requires TLS; local Docker doesn't
+    ...base,
+  });
 }
 
-const g = globalThis as unknown as { __sg_db?: DatabaseSync };
-export const db: DatabaseSync = g.__sg_db ?? (g.__sg_db = openDb());
+export const sql: ReturnType<typeof postgres> = g.__sg_sql ?? (g.__sg_sql = createClient());
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -49,156 +81,142 @@ export function slugify(input: string): string {
     .slice(0, 60) || "tovar";
 }
 
-const n = (v: number | bigint): number => Number(v);
+type Row = Record<string, unknown>;
 
-// node:sqlite returns rows with a null prototype. React Server Components refuse
-// to pass null-prototype objects to Client Components ("Only plain objects … can
-// be passed"), so copy every row into a real plain object before returning.
-const plain = <T>(row: unknown): T => ({ ...(row as Record<string, unknown>) }) as T;
-const plainList = <T>(rows: unknown[]): T[] =>
-  rows.map((r) => ({ ...(r as Record<string, unknown>) })) as T[];
-const plainOpt = <T>(row: unknown): T | undefined =>
-  row ? plain<T>(row) : undefined;
+// Copy each row into a plain object and normalise Date columns (created_at) to
+// ISO strings, matching the `string` types in lib/types.ts and keeping React
+// Server Component serialization happy.
+const toPlain = <T>(row: Row): T => {
+  const out: Row = {};
+  for (const k in row) {
+    const v = row[k];
+    out[k] = v instanceof Date ? v.toISOString() : v;
+  }
+  return out as T;
+};
+const list = <T>(rows: readonly Row[]): T[] => rows.map((r) => toPlain<T>(r));
+const opt = <T>(rows: readonly Row[]): T | undefined =>
+  rows[0] ? toPlain<T>(rows[0]) : undefined;
 
 // ---------------------------------------------------------------------------
 // Categories
 // ---------------------------------------------------------------------------
-export function getCategories(): Category[] {
-  return plainList<Category>(
-    db.prepare("SELECT * FROM categories ORDER BY sort, name").all(),
+export async function getCategories(): Promise<Category[]> {
+  return list<Category>(await sql`SELECT * FROM categories ORDER BY sort, name`);
+}
+
+export async function getCategoryBySlug(slug: string): Promise<Category | undefined> {
+  return opt<Category>(await sql`SELECT * FROM categories WHERE slug = ${slug}`);
+}
+
+export async function getCategoryById(id: number): Promise<Category | undefined> {
+  return opt<Category>(await sql`SELECT * FROM categories WHERE id = ${id}`);
+}
+
+export async function getCategoriesWithCounts(): Promise<(Category & { count: number })[]> {
+  return list<Category & { count: number }>(
+    await sql`
+      SELECT c.*,
+        (SELECT COUNT(*)::int FROM products p WHERE p.category_id = c.id) AS count
+      FROM categories c ORDER BY c.sort, c.name`,
   );
 }
 
-export function getCategoryBySlug(slug: string): Category | undefined {
-  return plainOpt<Category>(
-    db.prepare("SELECT * FROM categories WHERE slug = ?").get(slug),
-  );
-}
-
-export function getCategoryById(id: number): Category | undefined {
-  return plainOpt<Category>(
-    db.prepare("SELECT * FROM categories WHERE id = ?").get(id),
-  );
-}
-
-export function getCategoriesWithCounts(): (Category & { count: number })[] {
-  return plainList<Category & { count: number }>(
-    db
-      .prepare(
-        `SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id) AS count
-         FROM categories c ORDER BY c.sort, c.name`,
-      )
-      .all(),
-  );
-}
-
-export function createCategory(data: {
+export async function createCategory(data: {
   name: string;
   description?: string;
   icon?: string;
   sort?: number;
-}): number {
-  const res = db
-    .prepare(
-      "INSERT INTO categories (slug, name, description, icon, sort) VALUES (?, ?, ?, ?, ?)",
-    )
-    .run(
-      slugify(data.name) + "-" + Date.now().toString(36).slice(-4),
-      data.name,
-      data.description ?? "",
-      data.icon ?? "",
-      data.sort ?? 0,
-    );
-  return n(res.lastInsertRowid);
+}): Promise<number> {
+  const slug = slugify(data.name) + "-" + Date.now().toString(36).slice(-4);
+  const rows = await sql`
+    INSERT INTO categories (slug, name, description, icon, sort)
+    VALUES (${slug}, ${data.name}, ${data.description ?? ""}, ${data.icon ?? ""}, ${data.sort ?? 0})
+    RETURNING id`;
+  return Number(rows[0].id);
 }
 
-export function updateCategory(
+export async function updateCategory(
   id: number,
   data: { name: string; description?: string; icon?: string; sort?: number },
-): void {
-  db.prepare(
-    "UPDATE categories SET name = ?, description = ?, icon = ?, sort = ? WHERE id = ?",
-  ).run(data.name, data.description ?? "", data.icon ?? "", data.sort ?? 0, id);
+): Promise<void> {
+  await sql`
+    UPDATE categories
+    SET name = ${data.name}, description = ${data.description ?? ""},
+        icon = ${data.icon ?? ""}, sort = ${data.sort ?? 0}
+    WHERE id = ${id}`;
 }
 
-export function deleteCategory(id: number): void {
-  db.prepare("DELETE FROM categories WHERE id = ?").run(id);
+export async function deleteCategory(id: number): Promise<void> {
+  await sql`DELETE FROM categories WHERE id = ${id}`;
 }
 
 // ---------------------------------------------------------------------------
 // Products
 // ---------------------------------------------------------------------------
-export function getProducts(opts: {
+export async function getProducts(opts: {
   categorySlug?: string;
   search?: string;
   featured?: boolean;
   sort?: "new" | "price-asc" | "price-desc" | "name";
   limit?: number;
-} = {}): ProductWithCategory[] {
-  const where: string[] = [];
-  const params: (string | number)[] = [];
-
-  if (opts.categorySlug) {
-    where.push("c.slug = ?");
-    params.push(opts.categorySlug);
-  }
+} = {}): Promise<ProductWithCategory[]> {
+  const conds: ReturnType<typeof sql>[] = [];
+  if (opts.categorySlug) conds.push(sql`c.slug = ${opts.categorySlug}`);
   if (opts.search) {
-    where.push("(p.name LIKE ? OR p.description LIKE ?)");
-    params.push(`%${opts.search}%`, `%${opts.search}%`);
+    const like = `%${opts.search}%`;
+    conds.push(sql`(p.name ILIKE ${like} OR p.description ILIKE ${like})`);
   }
-  if (opts.featured) {
-    where.push("p.featured = 1");
-  }
+  if (opts.featured) conds.push(sql`p.featured = 1`);
 
-  let orderBy = "p.created_at DESC, p.id DESC";
-  if (opts.sort === "price-asc") orderBy = "p.price ASC";
-  else if (opts.sort === "price-desc") orderBy = "p.price DESC";
-  else if (opts.sort === "name") orderBy = "p.name ASC";
+  let where = sql``;
+  conds.forEach((c, i) => {
+    where = i === 0 ? sql`WHERE ${c}` : sql`${where} AND ${c}`;
+  });
 
-  let sql = `
+  let orderBy = sql`p.created_at DESC, p.id DESC`;
+  if (opts.sort === "price-asc") orderBy = sql`p.price ASC`;
+  else if (opts.sort === "price-desc") orderBy = sql`p.price DESC`;
+  else if (opts.sort === "name") orderBy = sql`p.name ASC`;
+
+  const limit = opts.limit ? sql`LIMIT ${opts.limit}` : sql``;
+
+  const rows = await sql`
     SELECT p.*, c.name AS category_name, c.slug AS category_slug
     FROM products p
-    LEFT JOIN categories c ON c.id = p.category_id`;
-  if (where.length) sql += " WHERE " + where.join(" AND ");
-  sql += " ORDER BY " + orderBy;
-  if (opts.limit) sql += " LIMIT " + opts.limit;
-
-  return plainList<ProductWithCategory>(db.prepare(sql).all(...params));
+    LEFT JOIN categories c ON c.id = p.category_id
+    ${where}
+    ORDER BY ${orderBy}
+    ${limit}`;
+  return list<ProductWithCategory>(rows);
 }
 
-export function getProductById(id: number): ProductWithCategory | undefined {
-  const row = db
-    .prepare(
-      `SELECT p.*, c.name AS category_name, c.slug AS category_slug
-       FROM products p LEFT JOIN categories c ON c.id = p.category_id
-       WHERE p.id = ?`,
-    )
-    .get(id);
-  return plainOpt<ProductWithCategory>(row);
-}
-
-export function getProductsByIds(ids: number[]): Product[] {
-  if (!ids.length) return [];
-  const placeholders = ids.map(() => "?").join(",");
-  return plainList<Product>(
-    db.prepare(`SELECT * FROM products WHERE id IN (${placeholders})`).all(...ids),
+export async function getProductById(id: number): Promise<ProductWithCategory | undefined> {
+  return opt<ProductWithCategory>(
+    await sql`
+      SELECT p.*, c.name AS category_name, c.slug AS category_slug
+      FROM products p LEFT JOIN categories c ON c.id = p.category_id
+      WHERE p.id = ${id}`,
   );
 }
 
-export function getRelatedProducts(
+export async function getProductsByIds(ids: number[]): Promise<Product[]> {
+  if (!ids.length) return [];
+  return list<Product>(await sql`SELECT * FROM products WHERE id IN ${sql(ids)}`);
+}
+
+export async function getRelatedProducts(
   categoryId: number | null,
   excludeId: number,
   limit = 4,
-): ProductWithCategory[] {
+): Promise<ProductWithCategory[]> {
   if (!categoryId) return [];
-  return plainList<ProductWithCategory>(
-    db
-      .prepare(
-        `SELECT p.*, c.name AS category_name, c.slug AS category_slug
-         FROM products p LEFT JOIN categories c ON c.id = p.category_id
-         WHERE p.category_id = ? AND p.id != ? ORDER BY RANDOM() LIMIT ?`,
-      )
-      .all(categoryId, excludeId, limit),
+  return list<ProductWithCategory>(
+    await sql`
+      SELECT p.*, c.name AS category_name, c.slug AS category_slug
+      FROM products p LEFT JOIN categories c ON c.id = p.category_id
+      WHERE p.category_id = ${categoryId} AND p.id != ${excludeId}
+      ORDER BY RANDOM() LIMIT ${limit}`,
   );
 }
 
@@ -215,53 +233,29 @@ export interface ProductInput {
   sku?: string;
 }
 
-export function createProduct(data: ProductInput): number {
-  const res = db
-    .prepare(
-      `INSERT INTO products
-        (sku, name, slug, category_id, price, old_price, unit, stock, image, description, featured)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      data.sku ?? "",
-      data.name,
-      slugify(data.name),
-      data.category_id,
-      data.price,
-      data.old_price,
-      data.unit,
-      data.stock,
-      data.image,
-      data.description,
-      data.featured ? 1 : 0,
-    );
-  return n(res.lastInsertRowid);
+export async function createProduct(data: ProductInput): Promise<number> {
+  const rows = await sql`
+    INSERT INTO products
+      (sku, name, slug, category_id, price, old_price, unit, stock, image, description, featured)
+    VALUES (${data.sku ?? ""}, ${data.name}, ${slugify(data.name)}, ${data.category_id},
+            ${data.price}, ${data.old_price}, ${data.unit}, ${data.stock}, ${data.image},
+            ${data.description}, ${data.featured ? 1 : 0})
+    RETURNING id`;
+  return Number(rows[0].id);
 }
 
-export function updateProduct(id: number, data: ProductInput): void {
-  db.prepare(
-    `UPDATE products SET
-       sku = ?, name = ?, slug = ?, category_id = ?, price = ?, old_price = ?,
-       unit = ?, stock = ?, image = ?, description = ?, featured = ?
-     WHERE id = ?`,
-  ).run(
-    data.sku ?? "",
-    data.name,
-    slugify(data.name),
-    data.category_id,
-    data.price,
-    data.old_price,
-    data.unit,
-    data.stock,
-    data.image,
-    data.description,
-    data.featured ? 1 : 0,
-    id,
-  );
+export async function updateProduct(id: number, data: ProductInput): Promise<void> {
+  await sql`
+    UPDATE products SET
+      sku = ${data.sku ?? ""}, name = ${data.name}, slug = ${slugify(data.name)},
+      category_id = ${data.category_id}, price = ${data.price}, old_price = ${data.old_price},
+      unit = ${data.unit}, stock = ${data.stock}, image = ${data.image},
+      description = ${data.description}, featured = ${data.featured ? 1 : 0}
+    WHERE id = ${id}`;
 }
 
-export function deleteProduct(id: number): void {
-  db.prepare("DELETE FROM products WHERE id = ?").run(id);
+export async function deleteProduct(id: number): Promise<void> {
+  await sql`DELETE FROM products WHERE id = ${id}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -275,8 +269,8 @@ export interface OrderInput {
   items: { product_id: number; qty: number }[];
 }
 
-export function createOrder(input: OrderInput): { id: number; total: number } {
-  const products = getProductsByIds(input.items.map((i) => i.product_id));
+export async function createOrder(input: OrderInput): Promise<{ id: number; total: number }> {
+  const products = await getProductsByIds(input.items.map((i) => i.product_id));
   const byId = new Map(products.map((p) => [p.id, p]));
 
   const lines = input.items
@@ -285,82 +279,59 @@ export function createOrder(input: OrderInput): { id: number; total: number } {
 
   const total = lines.reduce((s, l) => s + l.product.price * l.qty, 0);
 
-  const tx = db.prepare(
-    "INSERT INTO orders (customer_name, phone, address, comment, total) VALUES (?, ?, ?, ?, ?)",
-  );
-  const res = tx.run(
-    input.customer_name,
-    input.phone,
-    input.address ?? "",
-    input.comment ?? "",
-    total,
-  );
-  const orderId = n(res.lastInsertRowid);
+  const id = await sql.begin(async (tx) => {
+    const [order] = await tx`
+      INSERT INTO orders (customer_name, phone, address, comment, total)
+      VALUES (${input.customer_name}, ${input.phone}, ${input.address ?? ""},
+              ${input.comment ?? ""}, ${total})
+      RETURNING id`;
+    const orderId = Number(order.id);
+    for (const l of lines) {
+      await tx`
+        INSERT INTO order_items (order_id, product_id, name, price, qty, unit)
+        VALUES (${orderId}, ${l.product.id}, ${l.product.name}, ${l.product.price}, ${l.qty}, ${l.product.unit})`;
+    }
+    return orderId;
+  });
 
-  const itemStmt = db.prepare(
-    "INSERT INTO order_items (order_id, product_id, name, price, qty, unit) VALUES (?, ?, ?, ?, ?, ?)",
-  );
-  for (const l of lines) {
-    itemStmt.run(orderId, l.product.id, l.product.name, l.product.price, l.qty, l.product.unit);
-  }
-
-  return { id: orderId, total };
+  return { id: Number(id), total };
 }
 
-export function getOrders(): Order[] {
-  return plainList<Order>(
-    db.prepare("SELECT * FROM orders ORDER BY created_at DESC, id DESC").all(),
-  );
+export async function getOrders(): Promise<Order[]> {
+  return list<Order>(await sql`SELECT * FROM orders ORDER BY created_at DESC, id DESC`);
 }
 
-export function getOrderById(id: number): OrderWithItems | undefined {
-  const order = plainOpt<Order>(
-    db.prepare("SELECT * FROM orders WHERE id = ?").get(id),
-  );
+export async function getOrderById(id: number): Promise<OrderWithItems | undefined> {
+  const order = opt<Order>(await sql`SELECT * FROM orders WHERE id = ${id}`);
   if (!order) return undefined;
-  const items = plainList<OrderItem>(
-    db.prepare("SELECT * FROM order_items WHERE order_id = ?").all(id),
+  const items = list<OrderItem>(
+    await sql`SELECT * FROM order_items WHERE order_id = ${id} ORDER BY id`,
   );
   return { ...order, items };
 }
 
-export function updateOrderStatus(id: number, status: OrderStatus): void {
-  db.prepare("UPDATE orders SET status = ? WHERE id = ?").run(status, id);
+export async function updateOrderStatus(id: number, status: OrderStatus): Promise<void> {
+  await sql`UPDATE orders SET status = ${status} WHERE id = ${id}`;
 }
 
 // ---------------------------------------------------------------------------
 // Dashboard stats
 // ---------------------------------------------------------------------------
-export function getStats() {
-  const products = n(
-    (db.prepare("SELECT COUNT(*) AS c FROM products").get() as { c: number }).c,
-  );
-  const categories = n(
-    (db.prepare("SELECT COUNT(*) AS c FROM categories").get() as { c: number }).c,
-  );
-  const orders = n(
-    (db.prepare("SELECT COUNT(*) AS c FROM orders").get() as { c: number }).c,
-  );
-  const newOrders = n(
-    (
-      db.prepare("SELECT COUNT(*) AS c FROM orders WHERE status = 'new'").get() as {
-        c: number;
-      }
-    ).c,
-  );
-  const revenue = n(
-    (
-      db
-        .prepare("SELECT COALESCE(SUM(total), 0) AS s FROM orders WHERE status != 'cancelled'")
-        .get() as { s: number }
-    ).s,
-  );
-  const lowStock = n(
-    (
-      db.prepare("SELECT COUNT(*) AS c FROM products WHERE stock <= 5").get() as {
-        c: number;
-      }
-    ).c,
-  );
-  return { products, categories, orders, newOrders, revenue, lowStock };
+export async function getStats() {
+  const [pr, ca, or, no, rev, ls] = await Promise.all([
+    sql`SELECT COUNT(*)::int AS c FROM products`,
+    sql`SELECT COUNT(*)::int AS c FROM categories`,
+    sql`SELECT COUNT(*)::int AS c FROM orders`,
+    sql`SELECT COUNT(*)::int AS c FROM orders WHERE status = 'new'`,
+    sql`SELECT COALESCE(SUM(total), 0)::bigint AS s FROM orders WHERE status != 'cancelled'`,
+    sql`SELECT COUNT(*)::int AS c FROM products WHERE stock <= 5`,
+  ]);
+  return {
+    products: Number(pr[0].c),
+    categories: Number(ca[0].c),
+    orders: Number(or[0].c),
+    newOrders: Number(no[0].c),
+    revenue: Number(rev[0].s),
+    lowStock: Number(ls[0].c),
+  };
 }

@@ -4,8 +4,8 @@ import { formatPrice, formatDate } from "@/lib/format";
 import { OrderStatusBadge } from "@/components/OrderStatusBadge";
 import { Cart, ArrowRight } from "@/components/icons";
 
-export default function AdminOrdersPage() {
-  const orders = getOrders();
+export default async function AdminOrdersPage() {
+  const orders = await getOrders();
 
   return (
     <div className="px-5 py-8 md:px-10">

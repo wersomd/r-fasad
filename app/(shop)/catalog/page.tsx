@@ -1,10 +1,35 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { getCategoriesWithCounts, getProducts } from "@/lib/db";
+import { getCategoriesWithCounts, getProducts, getCategoryBySlug } from "@/lib/db";
 import { ProductCard } from "@/components/ProductCard";
 import { SortSelect } from "@/components/SortSelect";
 import { CategoryIcon, Search } from "@/components/icons";
 
 type SP = { category?: string; search?: string; sort?: string };
+
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<SP>;
+}): Promise<Metadata> {
+  const sp = await searchParams;
+  const cat = sp.category ? await getCategoryBySlug(sp.category) : undefined;
+
+  const title = sp.search
+    ? `Поиск: ${sp.search}`
+    : cat
+      ? cat.name
+      : "Каталог фасадных материалов";
+  const description = cat?.description?.trim()
+    || "Каталог фасадных материалов R-Fasad в Шымкенте: вентфасады, керамогранит, композит, клинкер, HPL, металлокассеты и крепёж.";
+
+  return {
+    title,
+    description,
+    alternates: { canonical: sp.category ? `/catalog?category=${sp.category}` : "/catalog" },
+    openGraph: { title: `${title} · R-Fasad`, description },
+  };
+}
 
 export default async function CatalogPage({
   searchParams,
@@ -12,14 +37,14 @@ export default async function CatalogPage({
   searchParams: Promise<SP>;
 }) {
   const sp = await searchParams;
-  const categories = getCategoriesWithCounts();
+  const categories = await getCategoriesWithCounts();
   const iconBySlug = new Map(categories.map((c) => [c.slug, c.icon]));
 
   const sort = (["new", "price-asc", "price-desc", "name"].includes(sp.sort ?? "")
     ? sp.sort
     : "new") as "new" | "price-asc" | "price-desc" | "name";
 
-  const products = getProducts({
+  const products = await getProducts({
     categorySlug: sp.category,
     search: sp.search,
     sort,

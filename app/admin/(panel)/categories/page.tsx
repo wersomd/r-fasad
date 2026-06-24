@@ -1,8 +1,8 @@
 import { getCategoriesWithCounts } from "@/lib/db";
 import { CategoriesManager } from "@/components/CategoriesManager";
 
-export default function AdminCategoriesPage() {
-  const categories = getCategoriesWithCounts();
+export default async function AdminCategoriesPage() {
+  const categories = await getCategoriesWithCounts();
 
   return (
     <div className="px-5 py-8 md:px-10">

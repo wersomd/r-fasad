@@ -3,9 +3,9 @@ import { getCategoriesWithCounts, getProducts } from "@/lib/db";
 import { ProductCard } from "@/components/ProductCard";
 import { CategoryIcon, ArrowRight } from "@/components/icons";
 
-export default function HomePage() {
-  const categories = getCategoriesWithCounts();
-  const featured = getProducts({ featured: true, limit: 8 });
+export default async function HomePage() {
+  const categories = await getCategoriesWithCounts();
+  const featured = await getProducts({ featured: true, limit: 8 });
   const iconBySlug = new Map(categories.map((c) => [c.slug, c.icon]));
 
   return (

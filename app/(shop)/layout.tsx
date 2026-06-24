@@ -5,8 +5,8 @@ import { getCategories } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
-export default function ShopLayout({ children }: { children: React.ReactNode }) {
-  const categories = getCategories();
+export default async function ShopLayout({ children }: { children: React.ReactNode }) {
+  const categories = await getCategories();
   const nav = categories.map((c) => ({ slug: c.slug, name: c.name, icon: c.icon }));
 
   return (

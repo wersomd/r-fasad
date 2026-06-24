@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getProductById, getRelatedProducts, getCategories } from "@/lib/db";
@@ -7,19 +8,53 @@ import { AddToCartPanel } from "@/components/AddToCart";
 import { formatPrice } from "@/lib/format";
 import { Check, Truck, Shield, Tag } from "@/components/icons";
 
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+  const product = await getProductById(Number(id));
+  if (!product) return { title: "Товар не найден" };
+
+  const priceLine = `${formatPrice(product.price)} за ${product.unit}`;
+  const description =
+    product.description?.trim() ||
+    `${product.name} — ${priceLine}. Фасадные материалы R-Fasad в Шымкенте.`;
+
+  return {
+    title: product.name,
+    description,
+    alternates: { canonical: `/product/${product.id}` },
+    openGraph: {
+      type: "website",
+      title: `${product.name} — ${priceLine}`,
+      description,
+      // Use the product photo when set; otherwise the branded site card is used.
+      ...(product.image ? { images: [{ url: product.image }] } : {}),
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${product.name} — ${priceLine}`,
+      description,
+      ...(product.image ? { images: [product.image] } : {}),
+    },
+  };
+}
+
 export default async function ProductPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const product = getProductById(Number(id));
+  const product = await getProductById(Number(id));
   if (!product) notFound();
 
-  const categories = getCategories();
+  const categories = await getCategories();
   const iconBySlug = new Map(categories.map((c) => [c.slug, c.icon]));
   const icon = iconBySlug.get(product.category_slug ?? "") ?? "tool";
-  const related = getRelatedProducts(product.category_id, product.id, 4);
+  const related = await getRelatedProducts(product.category_id, product.id, 4);
 
   const out = product.stock <= 0;
   const discount =
@@ -27,8 +62,33 @@ export default async function ProductPage({
       ? Math.round((1 - product.price / product.old_price) * 100)
       : 0;
 
+  const productJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: product.name,
+    description: product.description || product.name,
+    ...(product.sku ? { sku: product.sku } : {}),
+    ...(product.image ? { image: product.image } : {}),
+    ...(product.category_name ? { category: product.category_name } : {}),
+    brand: { "@type": "Brand", name: "R-Fasad" },
+    offers: {
+      "@type": "Offer",
+      price: product.price,
+      priceCurrency: "KZT",
+      availability: out
+        ? "https://schema.org/OutOfStock"
+        : "https://schema.org/InStock",
+    },
+  };
+  // Escape "<" so admin-entered text can't break out of the <script> tag.
+  const jsonLdSafe = JSON.stringify(productJsonLd).replace(/</g, "\\u003c");
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 md:px-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: jsonLdSafe }}
+      />
       <nav className="mb-6 flex flex-wrap items-center gap-2 text-xs text-muted">
         <Link href="/" className="hover:text-brand-700">Главная</Link>
         <span>/</span>

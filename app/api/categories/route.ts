@@ -3,7 +3,7 @@ import { getCategoriesWithCounts, createCategory } from "@/lib/db";
 import { isAuthed } from "@/lib/auth";
 
 export async function GET() {
-  return NextResponse.json(getCategoriesWithCounts());
+  return NextResponse.json(await getCategoriesWithCounts());
 }
 
 export async function POST(req: Request) {
@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   const name = String(b.name ?? "").trim();
   if (!name) return NextResponse.json({ error: "Укажите название категории" }, { status: 400 });
 
-  const id = createCategory({
+  const id = await createCategory({
     name,
     description: String(b.description ?? "").trim(),
     icon: String(b.icon ?? "tool").trim(),

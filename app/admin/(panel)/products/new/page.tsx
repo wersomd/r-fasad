@@ -2,8 +2,8 @@ import Link from "next/link";
 import { getCategories } from "@/lib/db";
 import { ProductForm } from "@/components/ProductForm";
 
-export default function NewProductPage() {
-  const categories = getCategories();
+export default async function NewProductPage() {
+  const categories = await getCategories();
 
   return (
     <div className="px-5 py-8 md:px-10">
