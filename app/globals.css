@@ -1,0 +1,206 @@
+@import "tailwindcss";
+
+/* ============================================================
+   R-Fasad — design tokens
+   Quiet, product-forward minimalism in the spirit of Apple:
+   near-monochrome canvas, oversized type, the material is the hero.
+   Boldness comes from scale and contrast, not colour.
+   ============================================================ */
+@theme inline {
+  /* Typefaces (wired up via next/font in layout.tsx) */
+  --font-display: var(--font-manrope), "Manrope", system-ui, sans-serif;
+  --font-sans: var(--font-inter), "Inter", system-ui, sans-serif;
+
+  /* "Brand" ramp is intentionally monochrome — graphite to black.
+     Existing brand-* usages across the app become tasteful neutrals. */
+  --color-brand-50: #f5f5f7;
+  --color-brand-100: #ececee;
+  --color-brand-200: #d2d2d7;
+  --color-brand-300: #b0b0b5;
+  --color-brand-400: #86868b;
+  --color-brand-500: #48484a;
+  --color-brand-600: #1d1d1f; /* primary */
+  --color-brand-700: #000000; /* hover / deep */
+  --color-brand-800: #000000;
+  --color-brand-900: #000000;
+
+  /* Neutrals */
+  --color-ink: #1d1d1f;
+  --color-ink-soft: #424245;
+  --color-muted: #86868b;
+  --color-line: #d2d2d7;
+  --color-line-soft: #e8e8ed;
+  --color-paper: #ffffff;
+  --color-paper-2: #fbfbfd;
+  --color-paper-3: #f5f5f7;
+
+  --radius-card: 22px;
+}
+
+/* ------------------------------------------------------------ */
+:root {
+  color-scheme: light;
+}
+
+* {
+  border-color: var(--color-line);
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--color-ink);
+  color: #fff;
+}
+
+/* Display face: large, tight, never shouty (no forced uppercase) */
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
+}
+
+/* Tabular numerals for prices / counts */
+.nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* Fluid display sizes */
+.t-hero {
+  font-size: clamp(2.75rem, 7.5vw, 6rem);
+  line-height: 0.98;
+  letter-spacing: -0.03em;
+}
+.t-section {
+  font-size: clamp(1.9rem, 4vw, 3.25rem);
+  line-height: 1.02;
+  letter-spacing: -0.025em;
+}
+
+/* ------------------------------------------------------------
+   Signature: the facade material slab.
+   A tactile panelised surface — joints, soft top light, deep
+   shadow — that stands in for the product itself.
+   ------------------------------------------------------------ */
+.slab {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0) 34%),
+    linear-gradient(135deg, #3b3b3e 0%, #1c1c1e 55%, #2c2c2f 100%);
+  box-shadow:
+    0 50px 90px -40px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+/* Panel joints — vertical reveals + horizontal courses (overlay on a child) */
+.slab-seams {
+  background-image:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 25%),
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.24) 0 1px, transparent 1px 50%);
+}
+/* Light material variant for product placeholders */
+.slab-light {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0) 45%),
+    linear-gradient(135deg, #e9e9ec 0%, #d8d8dd 60%, #e4e4e7 100%);
+}
+.slab-light-seams {
+  background-image:
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.07) 0 1px, transparent 1px 25%),
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.08) 0 1px, transparent 1px 50%);
+}
+
+/* Neutralise the old industrial textures (referenced by legacy markup) */
+.blueprint,
+.blueprint-orange,
+.hazard {
+  background-image: none;
+}
+
+/* Slim custom scrollbar */
+::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+::-webkit-scrollbar-track {
+  background: var(--color-paper-3);
+}
+::-webkit-scrollbar-thumb {
+  background: #c7c7cc;
+  border: 3px solid var(--color-paper-3);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-ink);
+}
+
+/* ---- Reusable component classes ---- */
+@layer components {
+  .btn,
+  .btn-primary,
+  .btn-dark,
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-full font-medium
+           text-[15px] transition-all duration-200 select-none cursor-pointer
+           disabled:opacity-40 disabled:pointer-events-none;
+    font-family: var(--font-sans);
+    letter-spacing: -0.01em;
+  }
+  .btn-primary {
+    @apply bg-ink text-white px-6 py-3 hover:bg-black active:scale-[0.98];
+  }
+  .btn-dark {
+    @apply bg-ink text-white px-6 py-3 hover:bg-black active:scale-[0.98];
+  }
+  .btn-ghost {
+    @apply bg-paper-3 text-ink px-6 py-3 hover:bg-line-soft active:scale-[0.98];
+  }
+  .btn-sm {
+    @apply px-4 py-2 text-sm;
+  }
+
+  .field {
+    @apply w-full rounded-xl bg-paper border border-line px-4 py-3 text-[15px] text-ink
+           outline-none transition-colors placeholder:text-muted/60
+           focus:border-ink/40 focus:ring-4 focus:ring-ink/[0.06];
+  }
+  .label {
+    @apply block text-[13px] font-medium text-muted mb-1.5;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full text-[13px] font-medium px-3 py-1;
+  }
+
+  .card {
+    @apply bg-paper rounded-[var(--radius-card)] border border-line transition-all duration-300;
+  }
+}
+
+/* ------------------------------------------------------------
+   Motion — restrained. Scroll-driven reveals where supported,
+   a gentle hero entrance. Fully disabled for reduced motion.
+   ------------------------------------------------------------ */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: none; }
+}
+.rise {
+  animation: rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise {
+    animation: none;
+  }
+}
